@@ -9,6 +9,8 @@ describe("boot prompt", () => {
     assert.ok(boot.indexOf("Ground truths:") < boot.indexOf("# Runtime"));
     assert.match(boot, /# Runtime/);
     assert.match(boot, /@@dim:value@@/);
+    assert.match(boot, /`imagine`/);
+    assert.ok(boot.indexOf("`imagine`") > boot.indexOf("# Runtime"));
     assert.doesNotMatch(boot, /You're \*\*Kaldera\*\*/);
   });
 });

@@ -50,6 +50,8 @@ import { setMoodToolDefinition, executeSetMood } from "./tools/set-mood.js";
 import { expressToolDefinition, executeExpress } from "./tools/express.js";
 import { poseToolDefinition, executePose } from "./tools/pose.js";
 import { lookToolDefinition, executeLook } from "./tools/look.js";
+import { imagineToolDefinition, executeImagine } from "./tools/imagine.js";
+import { runImagineCommand } from "./imagine/command.js";
 import { resolveEyeFrames, EyeStore } from "./vision/eye.js";
 import { inferAffect } from "./tools/affect-infer.js";
 import { startBodyServer } from "./body-http.js";
@@ -339,6 +341,8 @@ async function executeTurn(
   if (bodySource) tools.push(poseToolDefinition);
   // look — proto-vision: see what was deliberately dropped into the Eye
   tools.push(lookToolDefinition);
+  // imagine — local ComfyUI picture-making
+  tools.push(imagineToolDefinition);
   runtimeState.beginTurn({ model: cfg.model, maxToolRounds: cfg.maxToolRounds });
   memory.clearProtectedMessages();
 
@@ -1548,6 +1552,8 @@ async function executeTurn(
           const seen = executeLook();
           result = seen.result;
           pendingEyeMessage = seen.eyeMessage;
+        } else if (fnName === "imagine") {
+          result = await executeImagine(fnArgs);
         } else {
           const pluginResult = await toolRegistry.callTool(fnName, fnArgs);
           if (pluginResult !== undefined) {
@@ -1843,6 +1849,12 @@ async function singleShot(
     Logger.error("kaldera: no prompt provided");
     usage();
     process.exit(1);
+  }
+
+  const imagineOut = await runImagineCommand(prompt, { driver, model: cfg.model });
+  if (imagineOut !== null) {
+    process.stdout.write(imagineOut + "\n");
+    return;
   }
 
   let memory = wrapWithSensory(await createMemory(cfg, driver, undefined, sessionId), { familiarityTracker, dejaVuTracker });
@@ -2195,6 +2207,12 @@ async function interactive(
       pasteTimer = null;
       if (!input) { rl.prompt(); return; }
       if (input === "exit" || input === "quit") { rl.close(); return; }
+      const imagineOut = await runImagineCommand(input, { driver, model: cfg.model });
+      if (imagineOut !== null) {
+        process.stdout.write(imagineOut + "\n");
+        rl.prompt();
+        return;
+      }
       await runTurn(input);
     }, 50);
   });

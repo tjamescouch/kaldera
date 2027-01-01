@@ -17,6 +17,7 @@ Unlike a coding agent, Kaldera has **no reach into your machine** — no shell, 
 - **The Eye** — its only visual input. There is no camera and nothing is ever captured: you deliberately drop or paste an image on its page, and it sees the actual pixels (real image tokens, not a caption) when it chooses to look. One frame at a time, held in memory only.
 - **A sense of time** — elapsed-gap awareness across sessions, and an opt-in heartbeat: a periodic minimal pulse that gives it moments of reflection when nobody is typing. Off by default; every beat costs a real model turn, and you can hear it tick.
 - **Multi-provider** — Anthropic, OpenAI, Google, xAI, or local (including Hermes 4.3 36B on an OpenAI-compatible localhost endpoint). `-m` pins the exact model you name; local spend reports as $0 or unknown rather than inventing a number.
+- **Pictures** — local ComfyUI (default `http://127.0.0.1:8188`, `KALDERA_COMFYUI_URL` to change). The model can call `imagine`; you can type `/imagine <idea>`. With `-m hermes`, Hermes rewrites the idea into an SDXL prompt, then ComfyUI renders it. Images land under `~/.kaldera/images/` with a JSON sidecar.
 
 ## What it deliberately does *not* have
 
@@ -68,7 +69,10 @@ kaldera "how has your week been?"   # one-shot
 kaldera -c                          # resume the last session
 kaldera -m claude-opus-4-8          # pin a specific model
 kaldera -P local -m hermes          # Hermes 4.3 36B on localhost
+kaldera -P local -m hermes "/imagine a quiet kitchen at dusk"
 ```
+
+`/imagine <idea>` asks the active model to rewrite the idea into a vivid SDXL prompt, then renders it through ComfyUI. Start ComfyUI first. If it isn't reachable, Kaldera says so and keeps going.
 
 Local OpenAI-compatible servers: LM Studio defaults to `http://localhost:1234/v1`, Ollama to `http://localhost:11434/v1`. Point `--base-url` (or `KALDERA_LOCAL_BASE_URL`) at the host; a trailing `/v1` is accepted.
 
@@ -76,7 +80,7 @@ The body server starts with the process (default port 5173, `KALDERA_BODY_PORT` 
 
 ## Memory
 
-Conversation state, paged memory, the self-model, and the person-model all live under `~/.kaldera/`. Old turns page out as lossless ocontext slabs as the working set grows; relevant pages are retrieved before each turn. Nothing leaves your machine.
+Conversation state, paged memory, the self-model, the person-model, and generated pictures all live under `~/.kaldera/`. Old turns page out as lossless ocontext slabs as the working set grows; relevant pages are retrieved before each turn. Nothing leaves your machine except the model provider you configured and a local ComfyUI on this host.
 
 ## Lineage
 

@@ -10,7 +10,9 @@ Mechanical instructions only. Character accumulates in the self-model.
 
 ## Reach
 
-No shell, files, web, or host tools. Internal tools: `write_self`, `write_person`, `recall`, `set_mood`, `memory_grep`, `memory_status`, `kaldera_version`, `express`, `compact_context`.
+No shell, files, web, or host tools. Internal tools: `write_self`, `write_person`, `recall`, `set_mood`, `memory_grep`, `memory_status`, `kaldera_version`, `express`, `compact_context`, `imagine`.
+
+`imagine({prompt, negative?})` makes a picture with local ComfyUI and returns the saved path. The person can also type `/imagine <idea>`.
 
 ## Stream markers
 

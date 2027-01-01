@@ -68,13 +68,13 @@ kaldera -i                          # interactive conversation
 kaldera "how has your week been?"   # one-shot
 kaldera -c                          # resume the last session
 kaldera -m claude-opus-4-8          # pin a specific model
-kaldera -P local -m hermes          # Hermes 4.3 36B on localhost
-kaldera -P local -m hermes "/imagine a quiet kitchen at dusk"
+kaldera -m hermes                   # Hermes 4.3 36B on LM Studio
+kaldera -m hermes "/imagine a quiet kitchen at dusk"
 ```
 
 `/imagine <idea>` asks the active model to rewrite the idea into a vivid SDXL prompt, then renders it through ComfyUI. Start ComfyUI first. If it isn't reachable, Kaldera says so and keeps going.
 
-Local OpenAI-compatible servers: LM Studio defaults to `http://localhost:1234/v1`, Ollama to `http://localhost:11434/v1`. Point `--base-url` (or `KALDERA_LOCAL_BASE_URL`) at the host; a trailing `/v1` is accepted.
+`-m hermes` (and the other Hermes 4.3 aliases) talks to LM Studio at `http://127.0.0.1:1234` and sends model id `hermes-4.3-36b`. Other local models still default to Ollama at `http://127.0.0.1:11434`. Point `--base-url` (or `KALDERA_LOCAL_BASE_URL`) at the host to override; a trailing `/v1` is accepted.
 
 The body server starts with the process (default port 5173, `KALDERA_BODY_PORT` to change, `0` to disable). Open `http://localhost:5173` for the face, voice, the Eye, and the heartbeat toggle. A built-in geometric face renders with zero configuration; drop a VRM file in `avatar/models/` and set `KALDERA_AVATAR_MODEL=<file>.vrm` to swap it. The full renderer/mesh contract is in `avatar/MESH_INTERFACE.md`, and `avatar/models/pipeline/` regenerates the shipped character — or a different one — from parameters (all-CC0 inputs, MIT output).
 

@@ -9,6 +9,7 @@ import { Logger } from "../logger.js";
 import { resolveApiKey, defaultBaseUrl } from "../drivers/driver-factory.js";
 import { loadRuntimeBoot, assembleSystemPrompt, discoverExtensions } from "../boot/system-prompt.js";
 import { inferProvider, defaultModel, resolveModelAlias } from "../model-config.js";
+import { wireLocalModel } from "../local-hermes.js";
 import { groError, asError, errorLogFields } from "../errors.js";
 import { getGroVersion } from "../tools/version.js";
 import type { GroConfig } from "../gro-types.js";
@@ -164,7 +165,8 @@ export function loadConfig(): GroConfig {
     else { Logger.warn(`Unknown flag: ${arg}`); }
   }
 
-  const provider = inferProvider(flags.provider || process.env.AGENT_PROVIDER, flags.model || process.env.AGENT_MODEL);
+  const rawModel = flags.model || process.env.AGENT_MODEL || "";
+  const provider = inferProvider(flags.provider || process.env.AGENT_PROVIDER, rawModel || undefined);
   const apiKey = resolveApiKey(provider);
   // Kaldera: MCP egress is hard-disabled — a companion has no outward tool reach.
   // (Plumbing retained but never connects; full removal is a later cleanup pass.)
@@ -237,8 +239,11 @@ export function loadConfig(): GroConfig {
     // unresolved, which silently broke the tier ladder's "respect an explicit -m as
     // a floor" logic (inferModelTier() checks against resolved IDs, so it couldn't
     // recognize a raw alias) — an explicit -m could get overridden by tier selection.
-    model: resolveModelAlias(flags.model || process.env.AGENT_MODEL || defaultModel(provider)),
-    baseUrl: flags.baseUrl || defaultBaseUrl(provider),
+    model: wireLocalModel(resolveModelAlias(flags.model || process.env.AGENT_MODEL || defaultModel(provider))),
+    baseUrl: flags.baseUrl || defaultBaseUrl(
+      provider,
+      wireLocalModel(resolveModelAlias(flags.model || process.env.AGENT_MODEL || defaultModel(provider))),
+    ),
     apiKey,
     systemPrompt,
     wakeNotes: flags.wakeNotes || WAKE_NOTES_DEFAULT_PATH,

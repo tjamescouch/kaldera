@@ -7,7 +7,7 @@
  */
 
 import type { ChatMessage } from "./drivers/types.js";
-import type { ContextPage } from "./memory/virtual/virtual-memory.js";
+import type { PageRecord } from "./memory/ocontext/paging.js";
 import type { SensoryState } from "./session.js";
 import type { SpendSnapshot } from "./spend-meter.js";
 import type { ViolationSnapshot } from "./violations.js";
@@ -24,9 +24,9 @@ export interface WarmState {
   // --- Memory ---
   memoryType: string;
   messages: ChatMessage[];
-  /** VirtualMemory page state (null for SimpleMemory). */
+  /** OContextMemory page state (null for SimpleMemory). */
   pageState?: {
-    pages: Record<string, ContextPage>;
+    pages: Record<string, PageRecord>;
     activePageIds: string[];
     loadOrder: string[];
     pinnedPageIds: string[];

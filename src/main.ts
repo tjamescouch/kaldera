@@ -10,15 +10,13 @@
  */
 
 import { readFileSync, existsSync, appendFileSync, writeFileSync, unlinkSync, rmSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
 import { Logger, C } from "./logger.js";
 import { spendMeter } from "./spend-meter.js";
 import { createDriverForModel, createDriver, defaultBaseUrl, resolveApiKey } from "./drivers/driver-factory.js";
 import { SimpleMemory } from "./memory/simple/simple-memory.js";
-import { AdvancedMemory } from "./memory/experimental/advanced-memory.js";
-import { VirtualMemory } from "./memory/virtual/virtual-memory.js";
-import { FragmentationMemory } from "./memory/experimental/fragmentation-memory.js";
+import { OContextMemory } from "./memory/ocontext/ocontext-memory.js";
 import { McpManager } from "./mcp/index.js";
 import { newSessionId, findLatestSession, loadSession, ensureGroDir, saveWarmSnapshot, loadWarmSnapshot } from "./session.js";
 // Register all memory types in the registry (side-effect import)
@@ -36,10 +34,6 @@ import { SelfSource } from "./memory/sensory/self-source.js";
 import { PersonSource } from "./memory/sensory/person-source.js";
 import { BodySource } from "./memory/sensory/body-source.js";
 import { ViolationsSource } from "./memory/sensory/violations-source.js";
-import { tryCreateEmbeddingProvider } from "./memory/lib/embedding-provider.js";
-import { PageSearchIndex } from "./memory/virtual/page-search-index.js";
-import { SemanticRetrieval } from "./memory/virtual/semantic-retrieval.js";
-import { BatchSummarizer } from "./memory/virtual/batch-summarizer.js";
 import { yieldToolDefinition, executeYield } from "./tools/yield.js";
 import { groVersionToolDefinition, executeGroVersion, getGroVersion } from "./tools/version.js";
 import { memoryStatusToolDefinition, executeMemoryStatus } from "./tools/memory-status.js";
@@ -148,9 +142,9 @@ function captureWarmState(
     };
   }
 
-  // VirtualMemory page state
+  // OContextMemory page state
   let pageState: WarmState["pageState"] = undefined;
-  if (inner instanceof VirtualMemory) {
+  if (inner instanceof OContextMemory) {
     pageState = inner.getPageState();
   }
 
@@ -248,26 +242,6 @@ function surfaceResumeState(mem: AgentMemory, sessionCreatedAt?: string): void {
   if (!(mem instanceof SensoryMemory)) return;
   const inner = unwrapMemory(mem);
 
-  // Integrity hash + environment fingerprint → config channel
-  if (inner instanceof VirtualMemory) {
-    const cs = mem.getChannelSource("config");
-    if (cs && "setIntegrityStatus" in cs) {
-      const configSource = cs as ConfigSource;
-      const status = inner.getIntegrityStatus();
-      if (status) {
-        const label =
-          status === "verified" ? "✓ verified" :
-          status === "mismatch" ? "✗ MISMATCH" :
-          null;
-        configSource.setIntegrityStatus(label);
-      }
-      const envDiffs = inner.getEnvironmentMismatches();
-      if (envDiffs.length > 0) {
-        configSource.setEnvironmentWarning(`⚠ changed: ${envDiffs.join(", ")}`);
-      }
-    }
-  }
-
   // Session origin → temporal source (so session bar shows true age, not process uptime)
   if (sessionCreatedAt) {
     const ts = mem.getChannelSource("time");
@@ -276,89 +250,6 @@ function surfaceResumeState(mem: AgentMemory, sessionCreatedAt?: string): void {
       if (originMs > 0) (ts as TemporalSource).setSessionOrigin(originMs);
     }
   }
-}
-
-interface SemanticInit {
-  retrieval: SemanticRetrieval;
-  /** Start a batch re-summarization. Returns null if no embedding provider. */
-  startBatch: (summarize: (content: string, label: string) => Promise<string>, options?: { force?: boolean }) => Promise<void>;
-}
-
-/**
- * Initialize semantic retrieval if an embedding API key is available.
- * Returns null if no key found or the memory type doesn't support pages.
- * Also handles orphan shadow recovery and provides batch summarizer launch.
- */
-async function initSemanticRetrieval(mem: AgentMemory): Promise<SemanticInit | null> {
-  const inner = unwrapMemory(mem);
-  if (!(inner instanceof VirtualMemory)) return null;
-
-  const embeddingProvider = await tryCreateEmbeddingProvider();
-  if (!embeddingProvider) {
-    Logger.telemetry("[SemanticRetrieval] Disabled (no embedding provider — set an OpenAI/Google key or run Ollama with nomic-embed-text)");
-    return null;
-  }
-
-  const vm = inner as VirtualMemory;
-  const indexPath = join(vm.getPagesDir(), "embeddings.json");
-  const shadowPath = join(dirname(indexPath), "embeddings.shadow.json");
-
-  // Recover orphaned shadow index from a previous crash
-  if (BatchSummarizer.recoverOrphanedShadow(indexPath, shadowPath)) {
-    Logger.telemetry("[BatchSummarizer] Recovered orphaned shadow index");
-  }
-
-  const searchIndex = new PageSearchIndex({ indexPath, embeddingProvider });
-  await searchIndex.load();
-
-  const retrieval = new SemanticRetrieval({ memory: vm, searchIndex });
-
-  // Wire page creation hook for live indexing
-  vm.onPageCreated = (pageId: string, summary: string, label: string) => {
-    retrieval.onPageCreated(pageId, summary, label).catch((err: unknown) => {
-      Logger.warn(`[SemanticRetrieval] Index error: ${err}`);
-    });
-  };
-
-  // Backfill existing un-indexed pages
-  const backfilled = await retrieval.backfill();
-  if (backfilled > 0) {
-    Logger.telemetry(`[SemanticRetrieval] Backfilled ${backfilled} pages`);
-  }
-
-  Logger.telemetry(
-    `[SemanticRetrieval] Enabled (${embeddingProvider.provider}/${embeddingProvider.model}, ${searchIndex.size} pages indexed)`
-  );
-
-  // Batch summarizer launcher — captures idle signaling closure
-  const startBatch = async (
-    summarize: (content: string, label: string) => Promise<string>,
-    options?: { force?: boolean },
-  ) => {
-    const batch = new BatchSummarizer({
-      semanticRetrieval: retrieval,
-      embeddingProvider,
-      indexPath,
-      pagesDir: vm.getPagesDir(),
-      summarize,
-      shouldYield: () => _turnActive,
-      waitForIdle: () => new Promise<void>(resolve => {
-        const check = () => {
-          if (!_turnActive) { resolve(); return; }
-          setTimeout(check, 500);
-        };
-        check();
-      }),
-    });
-
-    Logger.telemetry("[BatchSummarizer] Starting batch re-summarization");
-    const result = await batch.run(options);
-    Logger.telemetry(
-      `[BatchSummarizer] Done: ${result.summarized} summarized, ${result.skipped} skipped, ${result.failed} failed (${result.durationMs}ms)`
-    );
-  };
-
-  return { retrieval, startBatch };
 }
 
 /** Module-level flag: true while a conversation turn is actively running. */
@@ -530,15 +421,14 @@ async function executeTurn(
     return selectTierModel(budget, provider, cfg.model, loadModelConfig().aliases, cfg.maxTier ?? undefined, cliMinTier);
   }
 
-  // Semantic retrieval: auto-surface relevant pages by meaning
-  const semanticInit = await initSemanticRetrieval(memory);
-  const semanticRetrieval = semanticInit?.retrieval ?? null;
+  const innerForRetrieval = unwrapMemory(memory);
+  const ocontextMemory = innerForRetrieval instanceof OContextMemory ? innerForRetrieval : null;
 
   // Wire config source with autofill state
   if (memory instanceof SensoryMemory) {
     const cs = memory.getChannelSource("config");
     if (cs && cs instanceof ConfigSource) {
-      cs.setAutoFill(!!semanticRetrieval, 0.5);
+      cs.setAutoFill(!!ocontextMemory, 0.5);
     }
   }
 
@@ -567,7 +457,7 @@ async function executeTurn(
 
     // Memory hot-swap handler
     const swapMemory = async (targetType: string): Promise<void> => {
-      const validTypes = ["simple", "advanced", "virtual", "fragmentation", "hnsw", "perfect"];
+      const validTypes = ["simple", "ocontext", "virtual"];
       if (!validTypes.includes(targetType)) {
         Logger.error(`Stream marker: memory('${targetType}') REJECTED — valid types: ${validTypes.join(", ")}`);
         return;
@@ -587,23 +477,8 @@ async function executeTurn(
       if (targetType === "simple") {
         newMemory = new SimpleMemory(cfg.systemPrompt || undefined);
         (newMemory as SimpleMemory).setMeta(cfg.provider, cfg.model);
-      } else if (targetType === "advanced") {
-        newMemory = new AdvancedMemory({ driver, model: activeModel, systemPrompt: cfg.systemPrompt || undefined });
-      } else if (targetType === "fragmentation") {
-        newMemory = new FragmentationMemory({ systemPrompt: cfg.systemPrompt || undefined });
-      } else if (targetType === "hnsw") {
-        const { HNSWMemory } = await import("./memory/experimental/hnsw-memory.js");
-        newMemory = new HNSWMemory({ systemPrompt: cfg.systemPrompt || undefined });
-      } else if (targetType === "perfect") {
-        const { PerfectMemory } = await import("./memory/experimental/perfect-memory.js");
-        newMemory = new PerfectMemory({
-          driver,
-          summarizerModel: cfg.summarizerModel ?? "llama-3.3-70b-versatile",
-          systemPrompt: cfg.systemPrompt || undefined,
-          workingMemoryTokens: cfg.contextTokens,
-        });
       } else {
-        newMemory = await createMemory(cfg, driver, "virtual", sessionId); // VirtualMemory
+        newMemory = await createMemory(cfg, driver, "ocontext", sessionId);
       }
 
       // Transfer messages to new memory
@@ -659,38 +534,28 @@ async function executeTurn(
         runtimeState.setActiveModel(newModel);
         runtimeState.setModelExplicitlySet(true);
       } else if (marker.name === "ref" && marker.arg) {
-        if (marker.arg.startsWith("?") && semanticRetrieval) {
-          // Semantic search: @@ref('?query')@@ — find pages by meaning
+        const inner = unwrapMemory(memory);
+        if (marker.arg.startsWith("?") && inner instanceof OContextMemory) {
           const query = marker.arg.slice(1);
-          semanticRetrieval.search(query).then(results => {
-            if (results.length > 0) {
-              const lines = results.map(r =>
-                `  - ${r.pageId} (${r.label}, score=${r.score.toFixed(3)})`
-              ).join("\n");
-              Logger.telemetry(`Stream marker: ref('?${query}') found ${results.length} pages:\n${lines}`);
+          void inner.retrieveBeforeTurn([{ role: "user", from: "User", content: query }]).then(ids => {
+            if (ids.length > 0) {
+              Logger.telemetry(`Stream marker: ref('?${query}') loaded ${ids.join(", ")}`);
             } else {
               Logger.telemetry(`Stream marker: ref('?${query}') → no matches`);
             }
           }).catch(err => {
             Logger.warn(`Stream marker: ref('?${query}') FAILED: ${err}`);
           });
-        } else {
-          // VirtualMemory page ref — load a page into context for next turn
-          // Supports comma-separated batch: @@ref('id1,id2,id3')@@
-          const inner = unwrapMemory(memory);
-          if ("ref" in inner && typeof (inner as any).ref === "function") {
-            const ids = marker.arg.split(",").map(s => s.trim()).filter(Boolean);
-            for (const id of ids) {
-              (inner as any).ref(id);
-              // Record explicit ref for feedback-driven retrieval
-              if (semanticRetrieval) semanticRetrieval.recordExplicitRef(id);
-              familiarityTracker.touch(`page:${id}`);
-            }
-            Logger.telemetry(`Stream marker: ref('${marker.arg}') — ${ids.length} page(s) will load next turn`);
+        } else if ("ref" in inner && typeof (inner as any).ref === "function") {
+          const ids = marker.arg.split(",").map(s => s.trim()).filter(Boolean);
+          for (const id of ids) {
+            void (inner as any).ref(id);
+            familiarityTracker.touch(`page:${id}`);
           }
+          Logger.telemetry(`Stream marker: ref('${marker.arg}') — ${ids.length} page(s) will load next turn`);
         }
       } else if (marker.name === "unref" && marker.arg) {
-        // VirtualMemory page unref — release page(s) from context
+        // OContextMemory page unref — release page(s) from context
         // Supports comma-separated batch: @@unref('id1,id2,id3')@@
         const inner = unwrapMemory(memory);
         if ("unref" in inner && typeof (inner as any).unref === "function") {
@@ -1008,23 +873,7 @@ async function executeTurn(
         }
       }
     } else if (marker.name === "resummarize") {
-      // Trigger batch re-summarization of all pages (background, yield-aware)
-      if (semanticInit) {
-        const innerVM = unwrapMemory(memory);
-        if (innerVM instanceof VirtualMemory) {
-          const vm = innerVM as VirtualMemory;
-          const force = marker.arg === "force";
-          semanticInit.startBatch(
-            (content, label) => vm.summarizeText(content, label),
-            { force },
-          ).catch(err => {
-            Logger.warn(`[BatchSummarizer] Error: ${err}`);
-          });
-          Logger.telemetry(`Stream marker: resummarize${force ? "(force)" : ""} → batch started`);
-        }
-      } else {
-        Logger.warn("Stream marker: resummarize — semantic retrieval not available");
-      }
+      Logger.telemetry("Stream marker: resummarize — ocontext slabs are lossless; nothing to resummarize");
     } else if (marker.name === "reboot") {
       Logger.warn("Stream marker: @@reboot@@ is deprecated — use the reboot tool instead");
     } else if (marker.name === "export") {
@@ -1081,21 +930,15 @@ async function executeTurn(
     // Sync thinking budget to memory — scales compaction aggressiveness
     memory.setThinkingBudget(activeThinkingBudget);
 
-    // Auto-fill page slots: inline ref harvesting + semantic budget fill
-    if (semanticRetrieval) {
+    // Retrieval before a turn: load relevant ocontext slabs into the page slot
+    if (ocontextMemory) {
       try {
-        const fillResult = await semanticRetrieval.autoFillPageSlots(memory.messages());
-        if (fillResult) {
-          const { harvestedIds, semanticIds } = fillResult;
-          if (harvestedIds.length > 0) {
-            Logger.telemetry(`[AutoFill] Harvested ${harvestedIds.length} inline ref(s): ${harvestedIds.join(", ")}`);
-          }
-          if (semanticIds.length > 0) {
-            Logger.telemetry(`[AutoFill] Semantic fill: ${semanticIds.length} page(s): ${semanticIds.join(", ")}`);
-          }
+        const loadedIds = await ocontextMemory.retrieveBeforeTurn(memory.messages());
+        if (loadedIds.length > 0) {
+          Logger.telemetry(`[Retrieval] Loaded ${loadedIds.length} slab(s): ${loadedIds.join(", ")}`);
         }
       } catch (err) {
-        Logger.warn(`[AutoFill] Error: ${err}`);
+        Logger.warn(`[Retrieval] Error: ${err}`);
       }
     }
 
@@ -1947,11 +1790,6 @@ async function executeTurn(
     }
   }
 
-  // Persist semantic index on turn completion
-  if (semanticRetrieval) {
-    semanticRetrieval.saveIndex();
-  }
-
   // Her voice streams sentence-by-sentence during generation (speechStreamer above);
   // here we just flush whatever partial sentence remains at end of turn.
   if (bodySource) speechStreamer.flush();
@@ -2149,8 +1987,8 @@ async function interactive(
     const inner = unwrapMemory(memory);
     inner.restoreMessages(ws.messages);
 
-    // Restore VirtualMemory page state
-    if (ws.pageState && inner instanceof VirtualMemory) {
+    // Restore OContextMemory page state
+    if (ws.pageState && inner instanceof OContextMemory) {
       inner.restorePageState(ws.pageState);
       Logger.debug(`[supervised] restored ${Object.keys(ws.pageState.pages).length} pages`);
     }

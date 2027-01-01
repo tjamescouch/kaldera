@@ -1,0 +1,14 @@
+{
+  "$schema": "../schema/provider-tiers.schema.json",
+  "provider": "local",
+  "tiers": {
+    "low": "NousResearch/Hermes-4.3-36B",
+    "mid": "NousResearch/Hermes-4.3-36B",
+    "high": "NousResearch/Hermes-4.3-36B"
+  },
+  "thresholds": {
+    "low": 0.25,
+    "mid": 0.65
+  },
+  "notes": "Hermes 4.3 36B via an OpenAI-compatible localhost endpoint (LM Studio http://localhost:1234/v1 or Ollama http://localhost:11434/v1). Local provider ignores the tier ladder and pins -m."
+}

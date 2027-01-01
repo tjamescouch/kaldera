@@ -38,6 +38,8 @@ const PRICING: Record<string, { in: number; out: number; cacheWrite?: number; ca
   "llama3":                     { in: 0.00,  out: 0.00  },
   "qwen":                       { in: 0.00,  out: 0.00  },
   "deepseek":                   { in: 0.00,  out: 0.00  },
+  "NousResearch/Hermes-4.3-36B": { in: 0.00,  out: 0.00  },
+  "hermes-4.3-36b":             { in: 0.00,  out: 0.00  },
   // Groq
   "llama-3.3-70b-versatile":    { in: 0.59,  out: 0.79  },
   "llama-3.1-70b-versatile":    { in: 0.59,  out: 0.79  },

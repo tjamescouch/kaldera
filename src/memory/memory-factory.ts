@@ -3,10 +3,8 @@
  */
 
 import { Logger, C } from "../logger.js";
-import { createDriverForModel, defaultBaseUrl, resolveApiKey } from "../drivers/driver-factory.js";
-import { inferProvider } from "../model-config.js";
 import { SimpleMemory } from "./simple/simple-memory.js";
-import { VirtualMemory } from "./virtual/virtual-memory.js";
+import { OContextMemory } from "./ocontext/ocontext-memory.js";
 import { SensoryMemory } from "./sensory/sensory-memory.js";
 import { createDefaultFactory } from "./sensory/sensory-view-factory.js";
 import { spendMeter } from "../spend-meter.js";
@@ -19,10 +17,9 @@ import type { GroConfig } from "../gro-types.js";
 import type { FamiliarityTracker } from "../runtime/familiarity.js";
 import type { DejaVuTracker } from "../runtime/deja-vu.js";
 
-export async function createMemory(cfg: GroConfig, driver: ChatDriver, requestedMode?: string, sessionId?: string): Promise<AgentMemory> {
-  const memoryMode = requestedMode ?? process.env.KALDERA_MEMORY ?? "virtual";
+export async function createMemory(cfg: GroConfig, _driver: ChatDriver, requestedMode?: string, sessionId?: string): Promise<AgentMemory> {
+  const memoryMode = requestedMode ?? process.env.KALDERA_MEMORY ?? "ocontext";
 
-  // Opt-out: SimpleMemory only if explicitly requested
   if (memoryMode === "simple") {
     Logger.telemetry(`${C.cyan("MemoryMode=Simple")} ${C.gray("(KALDERA_MEMORY=simple)")}`);
     const mem = new SimpleMemory(cfg.systemPrompt || undefined);
@@ -30,87 +27,17 @@ export async function createMemory(cfg: GroConfig, driver: ChatDriver, requested
     return mem;
   }
 
-  // Default: VirtualMemory (safe, cost-controlled)
-  // Default summarizer: Groq llama-3.3-70b-versatile (free tier).
-  // Falls back to main driver if no Groq key is available.
-  const DEFAULT_SUMMARIZER_MODEL = "llama-3.3-70b-versatile";
-  const summarizerModel = cfg.summarizerModel ?? DEFAULT_SUMMARIZER_MODEL;
-  const summarizerProvider = inferProvider(undefined, summarizerModel);
-  const summarizerApiKey = resolveApiKey(summarizerProvider);
-
-  let summarizerDriver: ChatDriver | undefined;
-  let effectiveSummarizerModel = summarizerModel;
-  if (summarizerApiKey) {
-    summarizerDriver = createDriverForModel(
-      summarizerProvider,
-      summarizerModel,
-      summarizerApiKey,
-      defaultBaseUrl(summarizerProvider),
-    );
-    Logger.telemetry(`Summarizer: ${summarizerProvider}/${summarizerModel}`);
-  } else {
-    // No key for the desired summarizer provider — fall back to main driver.
-    // Use the main model name so the driver doesn't reject an incompatible model name.
-    effectiveSummarizerModel = cfg.model;
-    Logger.telemetry(`Summarizer: no ${summarizerProvider} key — using main driver (${cfg.provider}/${cfg.model})`);
-  }
-
-  // Fragmentation memory (stochastic sampling)
-  if (memoryMode === "fragmentation") {
-    Logger.telemetry(`${C.cyan("MemoryMode=Fragmentation")} ${C.gray(`workingMemory=${cfg.contextTokens} tokens`)}`);
-    const { FragmentationMemory } = await import("./experimental/fragmentation-memory.js");
-    const fm = new FragmentationMemory({
-      systemPrompt: cfg.systemPrompt || undefined,
-      workingMemoryTokens: cfg.contextTokens,
-    });
-    fm.setProvider(cfg.provider);
-    fm.setModel(cfg.model);
-    return fm;
-  }
-
-  // HNSW memory (semantic similarity retrieval)
-  if (memoryMode === "hnsw") {
-    Logger.telemetry(`${C.cyan("MemoryMode=HNSW")} ${C.gray(`workingMemory=${cfg.contextTokens} tokens, semantic retrieval`)}`);
-    const { HNSWMemory } = await import("./experimental/hnsw-memory.js");
-    const hm = new HNSWMemory({
-      driver: summarizerDriver ?? driver,
-      summarizerModel: effectiveSummarizerModel,
-      systemPrompt: cfg.systemPrompt || undefined,
-      workingMemoryTokens: cfg.contextTokens,
-    });
-    hm.setProvider(cfg.provider);
-    hm.setModel(cfg.model);
-    return hm;
-  }
-
-  // PerfectMemory (fork-based persistent recall)
-  if (memoryMode === "perfect") {
-    Logger.telemetry(`${C.cyan("MemoryMode=Perfect")} ${C.gray(`workingMemory=${cfg.contextTokens} tokens, fork-based recall`)}`);
-    const { PerfectMemory } = await import("./experimental/perfect-memory.js");
-    const pm = new PerfectMemory({
-      driver: summarizerDriver ?? driver,
-      summarizerModel: effectiveSummarizerModel,
-      systemPrompt: cfg.systemPrompt || undefined,
-      workingMemoryTokens: cfg.contextTokens,
-      enableBatchSummarization: cfg.batchSummarization,
-    });
-    pm.setProvider(cfg.provider);
-    pm.setModel(cfg.model);
-    return pm;
-  }
-
-    Logger.telemetry(`${C.cyan("MemoryMode=Virtual")} ${C.gray(`(default) workingMemory=${cfg.contextTokens} tokens`)}`);
-  const vm = new VirtualMemory({
-    driver: summarizerDriver ?? driver,
-    summarizerModel: effectiveSummarizerModel,
+  Logger.telemetry(`${C.cyan("MemoryMode=OContext")} ${C.gray(`workingMemory=${cfg.contextTokens} tokens`)}`);
+  const mem = new OContextMemory({
     systemPrompt: cfg.systemPrompt || undefined,
     workingMemoryTokens: cfg.contextTokens,
-    enableBatchSummarization: cfg.batchSummarization,
     sessionId,
+    namespace: sessionId,
   });
-  vm.setProvider(cfg.provider);
-  vm.setModel(cfg.model);
-  return vm;
+  mem.setProvider(cfg.provider);
+  mem.setModel(cfg.model);
+  await mem.ready();
+  return mem;
 }
 
 /** Dependencies for sensory memory wiring. */
@@ -148,14 +75,12 @@ export function wrapWithSensory(inner: AgentMemory, deps: SensoryDeps): AgentMem
       });
     }
 
-    // Wire awareness trackers
     const awarenessSource = sensory.getChannelSource("awareness") as AwarenessSource | undefined;
     if (awarenessSource) {
       awarenessSource.setFamiliarity(deps.familiarityTracker);
       awarenessSource.setDejaVu(deps.dejaVuTracker);
     }
 
-    // Default camera slots — body is always on so she can feel her face + state
     sensory.setSlot(0, "context");
     sensory.setSlot(1, "time");
     sensory.setSlot(2, "body");
@@ -197,25 +122,20 @@ export function restoreSensorySnapshot(mem: AgentMemory, sessionId: string): voi
   const state = loadSensoryState(sessionId);
   if (!state) return;
   const sensory = mem as SensoryMemory;
-  // Restore self content
   if (state.selfContent) {
     const selfSrc = sensory.getChannelSource("self");
     if (selfSrc && "setContent" in selfSrc) {
       (selfSrc as SelfSource).setContent(state.selfContent);
     }
   }
-  // Restore channel dimensions
   if (state.channelDimensions) {
     sensory.restoreChannelDimensions(state.channelDimensions);
   }
-  // Restore slot assignments
   if (state.slotAssignments) {
     state.slotAssignments.forEach((ch, i) => {
       if (ch) sensory.setSlot(i as 0 | 1 | 2, ch);
     });
   }
-  // Body is always on. A session saved before the body existed (or that dropped
-  // it) would otherwise hide it forever via stale slots — force it back into view.
   const slots = [sensory.getSlot(0), sensory.getSlot(1), sensory.getSlot(2)];
   if (!slots.includes("body")) {
     sensory.setSlot(2, "body");

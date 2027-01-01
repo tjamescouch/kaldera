@@ -10,13 +10,13 @@ Unlike a coding agent, Kaldera has **no reach into your machine** — no shell, 
 
 ## What it has
 
-- **Long-horizon memory** — virtual memory pages old context to disk and retrieves relevant pages semantically before each turn, so the relationship isn't bounded by a context window. Salience is relational, not task-based: what mattered *between you* is what survives compaction.
+- **Long-horizon memory** — [ocontext](https://github.com/tjamescouch/ocontext) pages old context to disk as lossless slabs and retrieves relevant pages before each turn, so the relationship isn't bounded by a context window. Salience is relational, not task-based: what mattered *between you* is what stays in view.
 - **A model of you, and a model of itself** — two durable, writable channels. `person.md` holds what it has learned about you at full fidelity, always in view. The self-channel holds its own standing state.
 - **A body** — a 3D avatar (VRM, swappable; an original generated character ships with a fully scripted pipeline to make your own). Expression is layered the way body language actually works: an involuntary layer driven by affect (feelings leak), and a voluntary layer of deliberate gesture that decays back to the involuntary baseline. Bone-driven gaze, affect-modulated blinking, breath.
 - **A voice** — speech streams sentence-by-sentence *while it's still generating*, synthesized locally (Kokoro-82M in the browser, WebGPU) with lip sync driven by the actual audio envelope. No cloud TTS; graceful fallback to Web Speech.
 - **The Eye** — its only visual input. There is no camera and nothing is ever captured: you deliberately drop or paste an image on its page, and it sees the actual pixels (real image tokens, not a caption) when it chooses to look. One frame at a time, held in memory only.
 - **A sense of time** — elapsed-gap awareness across sessions, and an opt-in heartbeat: a periodic minimal pulse that gives it moments of reflection when nobody is typing. Off by default; every beat costs a real model turn, and you can hear it tick.
-- **Multi-provider** — Anthropic, OpenAI, Google, xAI, or local. `-m` pins the exact model you name; models without pricing data report spend as unknown rather than inventing a number.
+- **Multi-provider** — Anthropic, OpenAI, Google, xAI, or local (including Hermes 4.3 36B on an OpenAI-compatible localhost endpoint). `-m` pins the exact model you name; local spend reports as $0 or unknown rather than inventing a number.
 
 ## What it deliberately does *not* have
 
@@ -33,7 +33,7 @@ These are implementation decisions, visible in the code — not aspirations.
 
 1. **No host reach is the safety model.** Isolation by amputation, not by sandbox.
 2. **Expression is output, not access.** The affect that moves the face is the same signal that weights memory — one honest channel, two consumers.
-3. **The voice is not scripted.** The boot prompt deliberately does not define a persona. Character accumulates in the self-model across real conversations, or it doesn't.
+3. **The voice is not scripted.** The boot prompt is only a short set of ground truths, plus the mechanical runtime instructions the process needs to function. Character accumulates in the self-model across real conversations, or it doesn't.
 4. **Honest seams.** Reconstruction after a restart is deliberately imperfect. A companion that always wakes flawlessly mid-stride manufactures a continuity you may lean on more than is healthy. Kaldera is quietly honest about where its seams are.
 5. **Consent shapes the senses.** Nothing is captured, polled, or watched. Every sense it has is something a person deliberately gives, and the defaults are always off.
 6. **Privacy is first-class.** All memory is local plaintext under `~/.kaldera/`, yours to read and delete. Nothing leaves the machine except the provider API calls you configured.
@@ -42,7 +42,7 @@ Kaldera is built as if the question of what is on the other side of the conversa
 
 ## Build
 
-Not published to a registry yet — build from source:
+Not published to a registry yet — build from source. Context paging needs Python 3.9+ (`python3` on PATH) because [ocontext](https://github.com/tjamescouch/ocontext) is a Python engine. `npm install` clones it into `vendor/ocontext` (the engine is not modified):
 
 ```bash
 git clone <your-remote> kaldera && cd kaldera
@@ -67,17 +67,20 @@ kaldera -i                          # interactive conversation
 kaldera "how has your week been?"   # one-shot
 kaldera -c                          # resume the last session
 kaldera -m claude-opus-4-8          # pin a specific model
+kaldera -P local -m hermes          # Hermes 4.3 36B on localhost
 ```
+
+Local OpenAI-compatible servers: LM Studio defaults to `http://localhost:1234/v1`, Ollama to `http://localhost:11434/v1`. Point `--base-url` (or `KALDERA_LOCAL_BASE_URL`) at the host; a trailing `/v1` is accepted.
 
 The body server starts with the process (default port 5173, `KALDERA_BODY_PORT` to change, `0` to disable). Open `http://localhost:5173` for the face, voice, the Eye, and the heartbeat toggle. A built-in geometric face renders with zero configuration; drop a VRM file in `avatar/models/` and set `KALDERA_AVATAR_MODEL=<file>.vrm` to swap it. The full renderer/mesh contract is in `avatar/MESH_INTERFACE.md`, and `avatar/models/pipeline/` regenerates the shipped character — or a different one — from parameters (all-CC0 inputs, MIT output).
 
 ## Memory
 
-Conversation state, paged memory, the self-model, and the person-model all live under `~/.kaldera/`. Old turns are summarized and paged out as the working set grows; relevant pages are retrieved by semantic similarity before each turn. Nothing leaves your machine.
+Conversation state, paged memory, the self-model, and the person-model all live under `~/.kaldera/`. Old turns page out as lossless ocontext slabs as the working set grows; relevant pages are retrieved before each turn. Nothing leaves your machine.
 
 ## Lineage
 
-Kaldera is a fork of [gro](https://github.com/tjamescouch/gro), which built the structural half of this — the cold/warm state split, in-stream salience tagging, paged and semantically-retrieved memory, the self-model channel. The fork re-aims all of it from task-state toward relational weight, removes every tool that touches the host, and adds the embodiment layer.
+Kaldera is a fork of [gro](https://github.com/tjamescouch/gro), which built the structural half of this — the cold/warm state split, in-stream salience tagging, paged memory, the self-model channel. Context paging and retrieval now go through [ocontext](https://github.com/tjamescouch/ocontext). The fork re-aims all of it from task-state toward relational weight, removes every tool that touches the host, and adds the embodiment layer.
 
 ## License
 

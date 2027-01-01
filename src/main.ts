@@ -79,6 +79,7 @@ import { detectToolRoles } from "./gro-types.js";
 import { loadConfig, usage } from "./cli/config.js";
 import { runSetKey, readLine } from "./cli/key-management.js";
 import { createMemory, wrapWithSensory, unwrapMemory, injectPlasticSourcePages, saveSensorySnapshot, restoreSensorySnapshot } from "./memory/memory-factory.js";
+import { wireLocalModel } from "./local-hermes.js";
 
 const VERSION = getGroVersion();
 
@@ -504,7 +505,7 @@ async function executeTurn(
     // Shared marker handler — used by both streaming parser and tool-arg scanner
     const handleMarker = (marker: { name: string; arg: string }) => {
       if (marker.name === "model-change") {
-        const newModel = resolveModelAlias(marker.arg);
+        const newModel = wireLocalModel(resolveModelAlias(marker.arg));
         // Validate: must be a known alias or match a recognized model ID pattern
         const knownAlias = isKnownAlias(marker.arg);
         const isValidModelId = modelIdPrefixPattern().test(newModel);
@@ -517,7 +518,7 @@ async function executeTurn(
           // Cross-provider hotswap: create a new driver for the target provider.
           // Resolves the key from keychain/env for the new provider.
           const newApiKey = resolveApiKey(newProvider);
-          const newBaseUrl = defaultBaseUrl(newProvider);
+          const newBaseUrl = defaultBaseUrl(newProvider, newModel);
           try {
             const newDriver = createDriverForModel(newProvider, newModel, newApiKey, newBaseUrl, cfg.maxTokens, cfg.enablePromptCaching);
             activeDriver = newDriver;
@@ -914,7 +915,7 @@ async function executeTurn(
           Logger.telemetry(`Thinking budget ${activeThinkingBudget.toFixed(2)} → model tier: ${tierResult.model} (${tierResult.provider})`);
           if (providerChanged) {
             const newApiKey = resolveApiKey(tierResult.provider);
-            const newBaseUrl = defaultBaseUrl(tierResult.provider);
+            const newBaseUrl = defaultBaseUrl(tierResult.provider, tierResult.model);
             try {
               activeDriver = createDriverForModel(tierResult.provider as Provider, tierResult.model, newApiKey, newBaseUrl, cfg.maxTokens, cfg.enablePromptCaching);
               cfg.provider = tierResult.provider as Provider;
@@ -1828,6 +1829,19 @@ function wasProviderExplicitlyPassed(): boolean {
   return false;
 }
 
+function wasBaseUrlExplicitlyPassed(): boolean {
+  return process.argv.includes("--base-url");
+}
+
+/** After a session restore, keep Hermes on the LM Studio wire id and default URL. */
+function applyResumedLocalModel(cfg: GroConfig, _driver: ChatDriver): ChatDriver {
+  cfg.model = wireLocalModel(cfg.model);
+  if (cfg.provider === "local" && !wasBaseUrlExplicitlyPassed()) {
+    cfg.baseUrl = defaultBaseUrl("local", cfg.model);
+  }
+  return createDriverForModel(cfg.provider, cfg.model, cfg.apiKey, cfg.baseUrl, cfg.maxTokens, cfg.enablePromptCaching);
+}
+
 async function singleShot(
   cfg: GroConfig,
   driver: ChatDriver,
@@ -1884,12 +1898,12 @@ async function singleShot(
         cfg.provider = sess.meta.provider as Provider;
         cfg.model = sess.meta.model;
         cfg.apiKey = resolveApiKey(cfg.provider);
-        cfg.baseUrl = defaultBaseUrl(cfg.provider);
-        driver = createDriverForModel(cfg.provider, cfg.model, cfg.apiKey, cfg.baseUrl, cfg.maxTokens, cfg.enablePromptCaching);
+        driver = applyResumedLocalModel(cfg, driver);
         memory = wrapWithSensory(await createMemory(cfg, driver, undefined, sessionId), { familiarityTracker, dejaVuTracker });
         await memory.load(sessionId);
       } else if (sess.meta.provider === cfg.provider && !wasModelExplicitlyPassed()) {
         cfg.model = sess.meta.model;
+        driver = applyResumedLocalModel(cfg, driver);
         Logger.telemetry(`Restored model from session: ${cfg.model}`);
       }
     }
@@ -2056,8 +2070,7 @@ async function interactive(
         cfg.provider = sess.meta.provider as Provider;
         cfg.model = sess.meta.model;
         cfg.apiKey = resolveApiKey(cfg.provider);
-        cfg.baseUrl = defaultBaseUrl(cfg.provider);
-        driver = createDriverForModel(cfg.provider, cfg.model, cfg.apiKey, cfg.baseUrl, cfg.maxTokens, cfg.enablePromptCaching);
+        driver = applyResumedLocalModel(cfg, driver);
         memory = wrapWithSensory(await createMemory(cfg, driver, undefined, sessionId), { familiarityTracker, dejaVuTracker });
         await memory.load(sessionId);
         const msgCount = sess.messages.filter((m: any) => m.role !== "system").length;
@@ -2078,6 +2091,7 @@ async function interactive(
         // Restore the model from the previous session if no model was explicitly passed.
         if (!wasModelExplicitlyPassed() && sess.meta.model) {
           cfg.model = sess.meta.model;
+          driver = applyResumedLocalModel(cfg, driver);
           Logger.telemetry(`Restored model from session: ${cfg.model}`);
         }
 

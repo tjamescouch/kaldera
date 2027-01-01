@@ -9,14 +9,15 @@ import { makeStreamingOpenAiDriver } from "./streaming-openai.js";
 import { makeGoogleDriver } from "./streaming-google.js";
 import type { ChatDriver } from "./types.js";
 import type { Provider, GroConfig } from "../gro-types.js";
+import { defaultLocalBaseUrl } from "../local-hermes.js";
 
-export function defaultBaseUrl(provider: string): string {
+export function defaultBaseUrl(provider: string, model = ""): string {
   switch (provider) {
     case "openai":    return process.env.OPENAI_BASE_URL    || "https://api.openai.com";
     case "groq":      return process.env.GROQ_BASE_URL || "https://api.groq.com/openai";
     case "google":    return process.env.GOOGLE_BASE_URL || "https://generativelanguage.googleapis.com";
     case "xai":       return process.env.XAI_BASE_URL       || "https://api.x.ai";
-    case "local":     return process.env.KALDERA_LOCAL_BASE_URL || "http://127.0.0.1:11434";
+    case "local":     return defaultLocalBaseUrl(model);
     default:          return process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
   }
 }

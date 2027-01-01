@@ -48,7 +48,8 @@ describe("model alias resolution (-m flag)", () => {
 
   it("resolves -m hermes to Hermes 4.3 36B on the local provider", async () => {
     const cfg = await loadConfigWithArgv(["-m", "hermes", "-p", "hi"]);
-    assert.equal(cfg.model, "NousResearch/Hermes-4.3-36B");
+    assert.equal(cfg.model, "hermes-4.3-36b");
     assert.equal(cfg.provider, "local");
+    assert.equal(cfg.baseUrl, "http://127.0.0.1:1234");
   });
 });

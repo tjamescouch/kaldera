@@ -2,13 +2,13 @@
   "$schema": "../schema/provider-tiers.schema.json",
   "provider": "local",
   "tiers": {
-    "low": "NousResearch/Hermes-4.3-36B",
-    "mid": "NousResearch/Hermes-4.3-36B",
-    "high": "NousResearch/Hermes-4.3-36B"
+    "low": "hermes-4.3-36b",
+    "mid": "hermes-4.3-36b",
+    "high": "hermes-4.3-36b"
   },
   "thresholds": {
     "low": 0.25,
     "mid": 0.65
   },
-  "notes": "Hermes 4.3 36B via an OpenAI-compatible localhost endpoint (LM Studio http://localhost:1234/v1 or Ollama http://localhost:11434/v1). Local provider ignores the tier ladder and pins -m."
+  "notes": "Hermes 4.3 36B defaults to LM Studio at http://127.0.0.1:1234/v1 with model id hermes-4.3-36b. Other local models default to Ollama at http://127.0.0.1:11434. --base-url and KALDERA_LOCAL_BASE_URL override. Local provider ignores the tier ladder and pins -m."
 }

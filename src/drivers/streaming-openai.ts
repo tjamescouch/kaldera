@@ -10,6 +10,12 @@ import { timedFetch } from "../utils/timed-fetch.js";
 import { getMaxRetries, isRetryable, retryDelay, sleep } from "../utils/retry.js";
 import type { ChatDriver, ChatMessage, ChatOutput, ChatToolCall, TokenUsage } from "./types.js";
 import { contentToText } from "./types.js";
+import { ThinkTagFilter, splitThinkTags } from "../think-tags.js";
+
+/** Accept host, host/v1, or host/v1/ — the driver appends /v1/chat/completions. */
+export function normalizeOpenAiBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
+}
 
 export interface OpenAiDriverConfig {
   baseUrl: string;
@@ -45,7 +51,7 @@ class YieldBudget {
 }
 
 export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
-  const base = cfg.baseUrl.replace(/\/+$/, "");
+  const base = normalizeOpenAiBaseUrl(cfg.baseUrl);
   const endpoint = `${base}/v1/chat/completions`;
   const defaultTimeout = cfg.timeoutMs ?? 2 * 60 * 60 * 1000;
 
@@ -276,9 +282,15 @@ export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
         const data = await res.json().catch(() => ({}));
         const choice = data?.choices?.[0];
         const msg = choice?.message || {};
-        const content = typeof msg?.content === "string" ? msg.content : "";
+        const rawContent = typeof msg?.content === "string" ? msg.content : "";
+        const split = splitThinkTags(rawContent);
+        const content = split.visible;
         const toolCalls: ChatToolCall[] = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
         if (content && onToken) onToken(content);
+        const taggedReasoning = split.reasoning
+          || (typeof msg?.reasoning === "string" ? msg.reasoning : "")
+          || (typeof msg?.reasoning_content === "string" ? msg.reasoning_content : "");
+        if (taggedReasoning && onReasoningToken) onReasoningToken(taggedReasoning);
         const usage: TokenUsage | undefined = data?.usage ? {
           inputTokens: data.usage.prompt_tokens ?? 0,
           outputTokens: data.usage.completion_tokens ?? 0,
@@ -297,7 +309,7 @@ export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
         }
         Logger.telemetry(`[API ←] ${respMB} MB${costInfo}`);
 
-        return { text: content, reasoning: msg?.reasoning || undefined, toolCalls, usage };
+        return { text: content, reasoning: taggedReasoning || undefined, toolCalls, usage };
       }
 
       // SSE streaming
@@ -307,6 +319,7 @@ export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
       let fullText = "";
       let fullReasoning = "";
       let streamUsage: TokenUsage | undefined;
+      const thinkFilter = new ThinkTagFilter();
       const toolByIndex = new Map<number, ChatToolCall>();
 
       const pumpEvent = async (rawEvent: string) => {
@@ -335,14 +348,25 @@ export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
         if (!delta) return;
 
         if (typeof delta.content === "string" && delta.content.length) {
-          fullText += delta.content;
-          if (onToken) {
-            let s = delta.content;
-            while (s.length) {
-              const piece = s.slice(0, 512);
-              s = s.slice(512);
-              try { onToken(piece); } catch {}
-              await yb.maybe(piece.length);
+          const split = thinkFilter.feed(delta.content);
+          if (split.reasoning) {
+            fullReasoning += split.reasoning;
+            if (onReasoningToken) {
+              try { onReasoningToken(split.reasoning); } catch {}
+            }
+          }
+          if (split.visible) {
+            fullText += split.visible;
+            if (onToken) {
+              let s = split.visible;
+              while (s.length) {
+                const piece = s.slice(0, 512);
+                s = s.slice(512);
+                try { onToken(piece); } catch {}
+                await yb.maybe(piece.length);
+              }
+            } else {
+              await yb.maybe(split.visible.length);
             }
           } else {
             await yb.maybe(delta.content.length);
@@ -359,10 +383,13 @@ export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
           }
         }
 
-        if (typeof delta.reasoning === "string" && delta.reasoning.length) {
-          fullReasoning += delta.reasoning;
+        const reasoningDelta = (typeof delta.reasoning === "string" && delta.reasoning)
+          || (typeof delta.reasoning_content === "string" && delta.reasoning_content)
+          || "";
+        if (reasoningDelta.length) {
+          fullReasoning += reasoningDelta;
           if (onReasoningToken) {
-            let s = delta.reasoning;
+            let s = reasoningDelta;
             while (s.length) {
               const piece = s.slice(0, 512);
               s = s.slice(512);
@@ -370,7 +397,7 @@ export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
               await yb.maybe(piece.length);
             }
           } else {
-            await yb.maybe(delta.reasoning.length);
+            await yb.maybe(reasoningDelta.length);
           }
         }
 
@@ -431,6 +458,20 @@ export function makeStreamingOpenAiDriver(cfg: OpenAiDriverConfig): ChatDriver {
         const txt = await res.text();
         for (const part of txt.split("\n\n").map((s) => s.trim())) {
           if (part) await pumpEvent(part);
+        }
+      }
+
+      const flushed = thinkFilter.flush();
+      if (flushed.reasoning) {
+        fullReasoning += flushed.reasoning;
+        if (onReasoningToken) {
+          try { onReasoningToken(flushed.reasoning); } catch {}
+        }
+      }
+      if (flushed.visible) {
+        fullText += flushed.visible;
+        if (onToken) {
+          try { onToken(flushed.visible); } catch {}
         }
       }
 

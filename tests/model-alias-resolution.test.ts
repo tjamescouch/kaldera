@@ -45,4 +45,10 @@ describe("model alias resolution (-m flag)", () => {
     const cfg = await loadConfigWithArgv(["-P", "xai", "-p", "hi"]);
     assert.equal(cfg.model, "grok-4-fast-reasoning");
   });
+
+  it("resolves -m hermes to Hermes 4.3 36B on the local provider", async () => {
+    const cfg = await loadConfigWithArgv(["-m", "hermes", "-p", "hi"]);
+    assert.equal(cfg.model, "NousResearch/Hermes-4.3-36B");
+    assert.equal(cfg.provider, "local");
+  });
 });

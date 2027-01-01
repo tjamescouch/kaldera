@@ -16,7 +16,7 @@ export function defaultBaseUrl(provider: string): string {
     case "groq":      return process.env.GROQ_BASE_URL || "https://api.groq.com/openai";
     case "google":    return process.env.GOOGLE_BASE_URL || "https://generativelanguage.googleapis.com";
     case "xai":       return process.env.XAI_BASE_URL       || "https://api.x.ai";
-    case "local":     return "http://127.0.0.1:11434";
+    case "local":     return process.env.KALDERA_LOCAL_BASE_URL || "http://127.0.0.1:11434";
     default:          return process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
   }
 }

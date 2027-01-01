@@ -80,7 +80,7 @@ function convertToolDefs(tools: any[]): any[] {
  */
 interface SystemBlock {
   text: string;
-  source: string; // "System" | "SensoryMemory" | "VirtualMemory" | other
+  source: string; // "System" | "SensoryMemory" | "OContext" | other
 }
 
 export function convertMessages(messages: ChatMessage[]): { systemBlocks: SystemBlock[]; apiMessages: any[] } {
@@ -458,12 +458,12 @@ export function makeAnthropicDriver(cfg: AnthropicDriverConfig): ChatDriver {
     if (opts?.top_k !== undefined) body.top_k = Math.max(0, Math.round(opts.top_k));
     if (opts?.top_p !== undefined) body.top_p = Math.max(0, Math.min(1, opts.top_p));
     // System prompt: build from structured blocks with per-block cache breakpoints.
-    // Order: System (stable) → VirtualMemory (loaded pages) → SensoryMemory (sensory buffer)
+    // Order: System (stable) → OContext (loaded pages) → SensoryMemory (sensory buffer)
     // Anthropic allows max 4 cache_control blocks total. Tools uses 1, so system gets at most 3.
     if (systemBlocks.length > 0) {
       if (enablePromptCaching) {
-        // Sort blocks: System first, then VirtualMemory (pages), then SensoryMemory, then others
-        const ORDER: Record<string, number> = { System: 0, VirtualMemory: 1, SensoryMemory: 2 };
+        // Sort blocks: System first, then OContext (pages), then SensoryMemory, then others
+        const ORDER: Record<string, number> = { System: 0, OContext: 1, VirtualMemory: 1, SensoryMemory: 2 };
         const sorted = [...systemBlocks].sort(
           (a, b) => (ORDER[a.source] ?? 1.5) - (ORDER[b.source] ?? 1.5)
         );

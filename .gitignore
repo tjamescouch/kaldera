@@ -8,5 +8,6 @@ node_modules/
 dist/
 .DS_Store
 .kaldera/
+vendor/ocontext/
 _learn.md
 social-feed.jsonl

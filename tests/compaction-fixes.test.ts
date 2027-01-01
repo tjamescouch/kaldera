@@ -129,31 +129,25 @@ describe("ThinkingLoopDetector", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Protected Messages & Pre-Tool Compaction (VirtualMemory)
+// Protected Messages & Pre-Tool Compaction (OContextMemory)
 // ---------------------------------------------------------------------------
 
-describe("VirtualMemory Protected Messages", () => {
-  // Dynamically import VirtualMemory since it has Node dependencies
+describe("OContextMemory Protected Messages", () => {
   it("protectMessage prevents messages from being paged out during compaction", async () => {
-    const { VirtualMemory } = await import("../src/memory/virtual/virtual-memory.js");
+    const { OContextMemory } = await import("../src/memory/ocontext/ocontext-memory.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
 
-    // Create a mock driver that returns a summary
-    const mockDriver = {
-      chat: async () => ({
-        text: "Summary of older messages",
-        toolCalls: [],
-      }),
-    };
-
-    const vm = new VirtualMemory({
+    const vm = new OContextMemory({
       workingMemoryTokens: 2000,
       highRatio: 0.65,
-      toolWeight: 3,
-      driver: mockDriver as any,
-      minRecentPerLane: 2,
+      minRecent: 2,
+      rootDir: mkdtempSync(join(tmpdir(), "kaldera-protect-")),
+      namespace: "protect",
     });
+    await vm.ready();
 
-    // Add enough messages to trigger compaction
     for (let i = 0; i < 10; i++) {
       await vm.add({
         role: "assistant",
@@ -162,17 +156,6 @@ describe("VirtualMemory Protected Messages", () => {
       });
     }
 
-    // Add a protected assistant message with tool_calls (simulating current turn)
-    const protectedAssistant: any = {
-      role: "assistant",
-      from: "Assistant",
-      content: "Let me call the tool.",
-      tool_calls: [{ id: "call_123", type: "function", function: { name: "some_tool", arguments: "{}" } }],
-    };
-    vm.protectMessage(protectedAssistant);
-    await vm.add(protectedAssistant);
-
-    // Add the protected tool result
     const protectedTool = {
       role: "tool" as const,
       from: "some_tool",
@@ -183,67 +166,63 @@ describe("VirtualMemory Protected Messages", () => {
     vm.protectMessage(protectedTool);
     await vm.add(protectedTool);
 
-    // Force compaction
-    await vm.forceCompact();
+    await vm.compactWithHints({});
 
-    // The protected message should still be in the buffer
     const msgs = vm.messages();
     const found = msgs.some(m => String(m.content).includes("PROTECTED_RESULT_MARKER"));
+    vm.close();
     assert.strictEqual(found, true, "Protected tool result should survive compaction");
   });
 
   it("clearProtectedMessages removes all protections", async () => {
-    const { VirtualMemory } = await import("../src/memory/virtual/virtual-memory.js");
-
-    const vm = new VirtualMemory({
+    const { OContextMemory } = await import("../src/memory/ocontext/ocontext-memory.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const vm = new OContextMemory({
       workingMemoryTokens: 2000,
-      highRatio: 0.65,
+      rootDir: mkdtempSync(join(tmpdir(), "kaldera-clear-")),
+      namespace: "clearprot",
     });
-
     const msg = { role: "tool" as const, from: "tool", content: "result", tool_call_id: "c1", name: "tool" };
     vm.protectMessage(msg);
-    // Clearing should work without error
     vm.clearProtectedMessages();
-    // After clearing, the message is no longer protected (no way to directly test this
-    // without compaction, but we verify the API doesn't throw)
+    vm.close();
     assert.ok(true);
   });
 });
 
-describe("VirtualMemory Pre-Tool Compaction", () => {
+describe("OContextMemory Pre-Tool Compaction", () => {
   it("preToolCompact returns false when under threshold", async () => {
-    const { VirtualMemory } = await import("../src/memory/virtual/virtual-memory.js");
-
-    const vm = new VirtualMemory({
-      workingMemoryTokens: 50000, // Very high budget
+    const { OContextMemory } = await import("../src/memory/ocontext/ocontext-memory.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const vm = new OContextMemory({
+      workingMemoryTokens: 50000,
       highRatio: 0.65,
+      rootDir: mkdtempSync(join(tmpdir(), "kaldera-pretool-")),
+      namespace: "pretool",
     });
-
-    // Add a small message — far under threshold
     await vm.add({ role: "user", from: "User", content: "Hello" });
-
     const compacted = await vm.preToolCompact(0.80);
+    vm.close();
     assert.strictEqual(compacted, false);
   });
 
   it("preToolCompact triggers compaction when over threshold", async () => {
-    const { VirtualMemory } = await import("../src/memory/virtual/virtual-memory.js");
-
-    const mockDriver = {
-      chat: async () => ({
-        text: "Summary of older messages",
-        toolCalls: [],
-      }),
-    };
-
-    const vm = new VirtualMemory({
-      workingMemoryTokens: 1000, // Low budget
-      highRatio: 0.65,
-      driver: mockDriver as any,
-      minRecentPerLane: 2,
+    const { OContextMemory } = await import("../src/memory/ocontext/ocontext-memory.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const vm = new OContextMemory({
+      workingMemoryTokens: 1000,
+      highRatio: 0.99,
+      minRecent: 2,
+      rootDir: mkdtempSync(join(tmpdir(), "kaldera-pretool2-")),
+      namespace: "pretool2",
     });
 
-    // Fill up working memory
     for (let i = 0; i < 20; i++) {
       await vm.add({
         role: "user",
@@ -254,48 +233,47 @@ describe("VirtualMemory Pre-Tool Compaction", () => {
 
     const usage = vm.currentTokenUsage();
     const budget = 1000;
-    // Should be over 80% threshold
     if (usage / budget >= 0.80) {
       const compacted = await vm.preToolCompact(0.80);
+      vm.close();
       assert.strictEqual(compacted, true);
+    } else {
+      vm.close();
     }
   });
 
   it("currentTokenUsage returns reasonable values", async () => {
-    const { VirtualMemory } = await import("../src/memory/virtual/virtual-memory.js");
-
-    const vm = new VirtualMemory({
+    const { OContextMemory } = await import("../src/memory/ocontext/ocontext-memory.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const vm = new OContextMemory({
       workingMemoryTokens: 18000,
+      rootDir: mkdtempSync(join(tmpdir(), "kaldera-usage-")),
+      namespace: "usage",
     });
 
     assert.strictEqual(vm.currentTokenUsage(), 0);
 
     await vm.add({ role: "user", from: "User", content: "Hello world" });
     const usage = vm.currentTokenUsage();
+    vm.close();
     assert.ok(usage > 0, "Should have non-zero usage after adding a message");
   });
 });
 
-// ---------------------------------------------------------------------------
-// Updated Defaults
-// ---------------------------------------------------------------------------
-
 describe("Updated Defaults", () => {
-  it("tool weight defaults to 3", async () => {
-    // Verify by checking that the default stats show appropriate tool lane allocation
-    const { VirtualMemory } = await import("../src/memory/virtual/virtual-memory.js");
-    const vm = new VirtualMemory();
-    const stats = vm.getStats();
-
-    // With weights 8+4+3+3=18, tool lane should get 3/18 of working memory
-    // We verify indirectly: tool lane should exist in stats
-    assert.ok(stats.type === "virtual");
-  });
-
   it("highRatio defaults to 0.65", async () => {
-    const { VirtualMemory } = await import("../src/memory/virtual/virtual-memory.js");
-    const vm = new VirtualMemory();
+    const { OContextMemory } = await import("../src/memory/ocontext/ocontext-memory.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const vm = new OContextMemory({
+      rootDir: mkdtempSync(join(tmpdir(), "kaldera-defaults-")),
+      namespace: "defaults",
+    });
     const stats = vm.getStats() as any;
+    vm.close();
     assert.strictEqual(stats.highRatio, 0.65);
   });
 });
